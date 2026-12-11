@@ -13,6 +13,8 @@ notes with a warning saying so.
 
 - **certifi 2026.7.22 → 2026.10.23** in every lock (`requirements.lock` and the Playwright, Selenium and pyppeteer locks), clearing PYSEC-2026-4320. The CI tooling lock also moves filelock 4.0.5 → 4.2.9 (Python ≥ 3.11) and msgpack 1.2.2 → 1.2.4 for their advisories. Only these packages were upgraded; every other pin is unchanged. On Python 3.9 and 3.10 the CI lock keeps filelock 3.19.1 and 4.1.0, the newest releases installable there; the audit job runs on 3.12.
 
+- **soupsieve 2.10 → 4.1.4** on Python ≥ 3.11.5 in every lock, clearing CVE-2026-126190, -126191 and -126193 (fixed in 3.0.2 and 4.0.0, which require Python ≥ 3.11.5; on 3.9 and 3.10–3.11.4 the locks keep 2.8.4 and 2.10, as no fixed release installs there). The CI tooling lock also moves filelock 4.2.9 → 4.5.0 (Python ≥ 3.11) for its advisories. No other pin moved.
+
 ### Changed
 
 - CI only: the offline-checks job runs on `ubuntu-24.04` instead of `ubuntu-latest`, which moved to Ubuntu 26.04, where `actions/setup-python` has no Python 3.9 build. 3.9 stays the supported floor.
