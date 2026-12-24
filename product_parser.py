@@ -360,7 +360,8 @@ def to_number(text: Optional[str]) -> Optional[float]:
     Every numeric cell on every capture is a bare decimal with an optional
     leading minus ("754389.23", "-20.98"); empty cells ("") are the site
     saying it has no figure, and are None rather than 0. Thousands commas
-    are tolerated in case a deploy adds them, but a cell that is not a number
+    are tolerated ("8,95,440", as the site has written them since 2026-11-30).
+    A percent sign is NOT read here — see `_cell_value`. A cell that is not a number
     at all stays None rather than being coerced.
     """
     if text is None:
@@ -372,6 +373,23 @@ def to_number(text: Optional[str]) -> Optional[float]:
         return float(raw)
     except ValueError:
         return None
+
+
+def _is_percent(text: str) -> bool:
+    return text.endswith("%") and to_number(text[:-1]) is not None
+
+
+def _cell_value(text: str, unit: str) -> Optional[float]:
+    """A metric cell read in its column's unit.
+
+    Since 2026-11-30 percent cells carry the sign themselves ("2.59%"). It is
+    dropped only in a column whose unit IS "%": in any other column the sign
+    contradicts the header, and the cell stays unread.
+    """
+    text = _norm(text)
+    if unit == "%" and _is_percent(text):
+        text = text[:-1]
+    return to_number(text)
 
 
 def _rank(text: str) -> Optional[int]:
@@ -411,6 +429,60 @@ def _norm(text: Optional[str]) -> str:
     return re.sub(r"\s+", " ", (text or "")).strip()
 
 
+def _header_unit(th) -> str:
+    """The unit a header cell writes, or "" when it writes none.
+
+    Two layouts of the same table:
+
+      until 2026-11-23   CMP <span>Rs.</span>
+      since 2026-11-30   <span><span>Rs.</span><br><span><span>CMP</span></span></span>
+
+    In the second one an outer span wraps unit AND label, so "the first span"
+    reads "Rs. CMP" and matches no column. There the unit is what precedes the
+    <br>, and a header without a <br> has no unit. Told apart by nesting, not
+    by the utility classes, which a restyle changes.
+    """
+    span = th.find("span")
+    if span is None:
+        return ""
+    if span.find("span") is None:
+        return _norm(span.get_text())
+    br = span.find("br")
+    if br is None:
+        return ""
+    before = []
+    for node in span.descendants:
+        if node is br:
+            break
+        if isinstance(node, str):
+            before.append(node)
+    return _norm("".join(before))
+
+
+def _percent_columns(columns, body_rows):
+    """`columns` with the unit "%" filled in where only the cells state it.
+
+    The current layout writes no "%" in the header; every filled cell of the
+    column carries it instead. All of them must: a column that mixes "7%" and
+    "7" states no single unit and is left without one. A column with no filled
+    cell at all states nothing, and takes the unit its name promises — there
+    is no number in it to mislabel.
+    """
+    out = list(columns)
+    for i, col in enumerate(columns):
+        if col is None or col[1]:
+            continue
+        texts = [_norm(cells[i].get_text()) for cells in body_rows
+                 if len(cells) == len(columns)]
+        filled = [t for t in texts if t and t not in ("-", "--", "—")]
+        if filled:
+            if all(_is_percent(t) for t in filled):
+                out[i] = (col[0], "%")
+        elif texts and col[0] in FIXED_COLUMNS:
+            out[i] = (col[0], FIXED_COLUMNS[col[0]][1])
+    return out
+
+
 def _header_columns(header_row) -> List[Optional[Tuple[str, str]]]:
     """[(metric_name, unit) or None] per header cell, in order.
 
@@ -422,14 +494,15 @@ def _header_columns(header_row) -> List[Optional[Tuple[str, str]]]:
     columns: List[Optional[Tuple[str, str]]] = []
     for th in header_row.find_all("th", recursive=False):
         tooltip = th.get("data-tooltip")
-        span = th.find("span")
-        unit = _norm(span.get_text()) if span else ""
+        unit = _header_unit(th)
         if tooltip:
             columns.append((_norm(tooltip), unit))
             continue
         label = _norm(th.get_text(" "))
         if unit and label.endswith(unit):
             label = label[: -len(unit)].strip()
+        elif unit and label.startswith(unit):
+            label = label[len(unit):].strip()
         if label.lower().rstrip(".") in ("s.no", "sno", "company", "name", ""):
             columns.append(None)
         else:
@@ -479,7 +552,12 @@ def parse_products(html: str, base_url: str, category: Optional[str] = None,
                        "metric read by position alone could land in the "
                        "wrong column.")
 
+    body = table.find_all("tr", attrs={"data-row-company-id": True})
+    columns = _percent_columns(
+        columns, [tr.find_all("td", recursive=False) for tr in body])
+
     unmapped_units = set()
+    unread: Dict[str, List[str]] = {}
     currency = None
     for col in columns:
         if col and col[0] == "Current Price":
@@ -488,7 +566,7 @@ def parse_products(html: str, base_url: str, category: Optional[str] = None,
     label = category if category is not None else listing_title(html)
     rows: List[Product] = []
     seen = set()
-    for tr in table.find_all("tr", attrs={"data-row-company-id": True}):
+    for tr in body:
         company_id = tr.get("data-row-company-id", "").strip()
         if not company_id or company_id in seen:
             continue
@@ -530,7 +608,10 @@ def parse_products(html: str, base_url: str, category: Optional[str] = None,
                 if col is None:
                     continue
                 name, unit = col
-                value = to_number(cell.get_text())
+                text = _norm(cell.get_text())
+                value = _cell_value(text, unit)
+                if value is None and text and text not in ("-", "--", "—"):
+                    unread.setdefault(_extra_key(name, unit), []).append(text)
                 fixed = FIXED_COLUMNS.get(name)
                 if fixed and fixed[1] == unit:
                     setattr(row, fixed[0], value)
@@ -550,7 +631,33 @@ def parse_products(html: str, base_url: str, category: Optional[str] = None,
         logger.warning("Column %r is in %r here, not %r — reported under "
                        "extra_metrics instead of its usual column.",
                        name, unit or "(no unit)", expected or "(no unit)")
+    for key, texts in sorted(unread.items()):
+        logger.warning("Column %r: %d cell(s) hold text this parser does not "
+                       "read as a number (e.g. %r) — left empty.",
+                       key, len(texts), texts[0][:40])
     return rows
+
+
+def unreadable_metrics(products: List[Product]) -> Optional[str]:
+    """Why these rows are companies without their figures, or None.
+
+    The table's markup can change while its rows still parse: from 2026-11-30
+    every run returned every company, no price and exit 0. Judged on the whole
+    run, so one suspended company with an empty price cell is not a failure:
+
+      * no row carries any of the nine columns, or
+      * no row has a price while the price column itself was on the page, in a
+        shape that did not map.
+    """
+    if not products or any(p.price is not None for p in products):
+        return None
+    fixed = [column for column, _unit in FIXED_COLUMNS.values()]
+    if all(getattr(p, c) is None for p in products for c in fixed):
+        return "no row has a price or any other known metric"
+    if any(k == "Current Price" or k.startswith("Current Price (")
+           for p in products for k in (p.extra_metrics or {})):
+        return "the price column was on the page but could not be mapped"
+    return None
 
 
 def rank_gaps(products: List[Product]) -> List[Tuple[int, int]]:

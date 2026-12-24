@@ -54,6 +54,13 @@ SOURCES = {
                                "https://www.screener.in/market/IN08/IN0801/IN080101/?page=8", 2),
     "magic_formula_p1": ("screens_59_magic-formula_.html",
                          "https://www.screener.in/screens/59/magic-formula/", 3),
+    # The markup since 2026-11-30: the unit moved inside the label's own
+    # wrapper and percent cells carry the sign. The captures above keep the
+    # older layout, and the parser reads both.
+    "market_p1_2026_12": ("market_IN080101_2026-12-24.html",
+                          "https://www.screener.in/market/IN08/IN0801/IN080101/", 3),
+    "magic_formula_p1_2026_12": ("screens_59_magic-formula_2026-12-24.html",
+                                 "https://www.screener.in/screens/59/magic-formula/", 3),
     "all_stocks_p220": ("last.html",
                         "https://www.screener.in/screens/71064/all-stocks/?page=220", None),
     "golden_crossover": ("s_336509_golden-crossover.html",
@@ -116,7 +123,7 @@ _INLINE_SCRIPT_RE = re.compile(r"<script\b(?![^>]*\bsrc=)[^>]*>.*?</script>", re
 _STYLE_RE = re.compile(r"<style\b[^>]*>.*?</style>", re.S | re.I)
 _SVG_RE = re.compile(r"<svg\b[^>]*>.*?</svg>", re.S | re.I)
 _FOOTER_RE = re.compile(r"<footer\b[^>]*>.*?</footer>", re.S | re.I)
-_ROW_RE = re.compile(r"<tr data-row-company-id=\"\d+\">.*?</tr>", re.S)
+_ROW_RE = re.compile(r"<tr\b[^>]*\bdata-row-company-id=\"\d+\"[^>]*>.*?</tr>", re.S)
 # Any table row, for a page whose table is not of companies (/market/ lists
 # industries): trimmed the same way so the fixture keeps its shape, not bulk.
 _ANY_ROW_RE = re.compile(r"<tr\b(?![^>]*data-row-company-id)[^>]*>.*?</tr>", re.S)

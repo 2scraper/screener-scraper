@@ -63,10 +63,11 @@ import page_flow
 from captcha_solver import (CAPTCHA_DISCOVERY_JS, INJECT_TOKEN_FN,
                             challenge_from_discovery, detect_in_html,
                             reconcile_detections, solve)
-from output_writer import failure_stop_reason, finish_run, merge_pages
+from output_writer import EXIT_FETCH_FAILED, failure_stop_reason, finish_run, merge_pages
 from product_parser import SELECTORS, parse_products
 from proxy_pool import (CDP_CONNECT_ATTEMPTS, CDP_CONNECT_PAUSE_S, CDP_CONNECT_TIMEOUT_S,
-                        ROTATE_MODES, cdp_refusal_advice, cdp_retryable, ProxyError, check_exit_or_raise,
+                        ROTATE_MODES, cdp_refusal_advice, cdp_retryable,
+                        CdpConnectError, ProxyError, check_exit_or_raise,
                         from_args as proxy_pool_from_args, mask,
                         install_log_redaction, redact_secret_patterns,
                         to_pyppeteer)
@@ -158,7 +159,7 @@ async def _open_browser(args, pool):
                                    CDP_CONNECT_ATTEMPTS)
                     await asyncio.sleep(CDP_CONNECT_PAUSE_S)
                     continue
-                raise RuntimeError(f"Could not connect to --cdp-endpoint: {text} — "
+                raise CdpConnectError(f"Could not connect to --cdp-endpoint: {text} — "
                                    f"{cdp_refusal_advice(text)}") from None
         page = await browser.newPage()
         await _enable_auto_solve(page)
@@ -204,6 +205,12 @@ def _quiet_refused_handshakes():
         if exc is not None and type(exc).__name__ in ("InvalidStatusCode", "InvalidStatus",
                                                        "InvalidHandshake"):
             logger.debug("Ignored a refused-handshake task: %s", exc)
+            return
+        if isinstance(exc, OSError):
+            # Nothing listening at the address. The connect itself reports a
+            # bare timeout, so this line is the only one that names the cause.
+            logger.warning("The browser connection failed: %s",
+                           redact_secret_patterns(str(exc)))
             return
         if default is not None:
             default(lp, context)
@@ -767,6 +774,9 @@ if __name__ == "__main__":
     except ProxyError as e:
         logger.error("%s", e)
         sys.exit(2)
+    except CdpConnectError as e:
+        logger.error("%s No page was fetched.", e)
+        sys.exit(EXIT_FETCH_FAILED)
     except KeyboardInterrupt:
         sys.exit(1)
     except Exception:  # noqa: BLE001 — see the twin: a traceback is a log

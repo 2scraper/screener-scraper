@@ -77,12 +77,21 @@ live site.
 
 ## Exit 5 — the content was never obtained
 
-A navigation timeout, a dead proxy (`stop_reason: proxy_failed` — the exit,
-not the site), the site's own 404 (check the URL), an HTTP 5xx, a `--url`
+A navigation timeout, a proxy that fails during the run (`stop_reason:
+proxy_failed` — the exit, not the site; one that is dead from the start is
+exit 2, below), a `--cdp-endpoint` nothing answers on, the site's own 404 (check the URL), an HTTP 5xx, a `--url`
 whose `?page=` is past the last page (`start_page_out_of_range`), or a page
 that carried a results table this code could not read. Nothing can be concluded
 about the listing from such a run, which is why it is not exit 4. The log says
 which page and why; `--dump-html dump.html` writes what the parser was given.
+
+## Exit 5 — "row(s) were read, but no row has a price"
+
+The companies parsed and their figures did not: the site changed its table
+markup. It happened on 2026-11-30, and versions before 0.4.0 wrote such runs
+as complete, with exit 0 and empty columns. Nothing is written now, so the
+previous output survives. Update the scraper; if you are on the latest
+version, open an issue with the page saved by `--dump-html`.
 
 ## A column is empty, and `extra_metrics` has something like it
 
@@ -133,15 +142,20 @@ Expected, and refused up front with the reason. Chromedriver's
 while Playwright's `connect_over_cdp` and pyppeteer's `browserWSEndpoint` take
 a full `ws://user:pass@host:port`. Use either of those engines instead.
 Selenium also cannot authenticate a `--proxy`: the credentials are stripped
-and the run warns rather than pretending.
+and the run warns rather than pretending. An exit that needs them then ends
+the run with exit 5 and says the exit is the cause.
 
 ## pyppeteer: "Browser closed unexpectedly"
 
 pyppeteer downloads a Chromium from 2018 and launches that. On a current macOS
 it does not start. Point it at a browser that does:
 
-    PYPPETEER_EXECUTABLE_PATH="$HOME/Library/Caches/ms-playwright/chromium-*/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing" \
-      python3 puppeteer_scraper.py --url "..."
+    export PYPPETEER_EXECUTABLE_PATH="$(python3 -c 'from playwright.sync_api import sync_playwright as p; b = p().start(); print(b.chromium.executable_path); b.stop()')"
+    python3 puppeteer_scraper.py --url "..."
+
+The first line asks the installed Playwright where its own Chromium is
+(`playwright install chromium` puts it there). Any other Chrome or Chromium
+binary works too; give its full path.
 
 An environment variable rather than a flag, so the three engines keep exactly
 the same flag set.

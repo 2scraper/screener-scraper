@@ -66,11 +66,12 @@ import page_flow
 from captcha_solver import (INJECT_TOKEN_FN, detect_in_html, detect_in_page,
                             reconcile_detections, solve)
 from fingerprint_client import FingerprintError
-from output_writer import (EXIT_API_ERROR, failure_stop_reason, finish_run,
+from output_writer import (EXIT_API_ERROR, EXIT_FETCH_FAILED, failure_stop_reason, finish_run,
                            merge_pages)
 from product_parser import SELECTORS, parse_products
 from proxy_pool import (CDP_CONNECT_ATTEMPTS, CDP_CONNECT_PAUSE_S, CDP_CONNECT_TIMEOUT_S,
-                        ROTATE_MODES, cdp_refusal_advice, cdp_retryable, ProxyError, ProxyPool,
+                        ROTATE_MODES, cdp_refusal_advice, cdp_retryable,
+                        CdpConnectError, ProxyError, ProxyPool,
                         check_exit_or_raise,
                         from_args as proxy_pool_from_args, mask,
                         install_log_redaction, redact_secret_patterns,
@@ -182,10 +183,11 @@ def _launch_local(pw, args, pool):
         launch_kwargs["proxy"] = proxy
         logger.info("Using proxy exit %s", mask(pool.current))
 
-    browser = pw.chromium.launch(**launch_kwargs)
-    ctx_kwargs = {"user_agent": _chrome_ua(browser.version), "locale": "en-US"}
-    init_script = None
+    fp_kwargs, init_script = {}, None
     if args.fingerprint:
+        # Before the browser starts: a refused fingerprint ends the run, and
+        # its reason must not depend on whether a browser could launch.
+        #
         # Only meaningful on this branch: over --cdp-endpoint the Scraping
         # Browser brings its own fingerprint and stacking a second one on top
         # is a contradiction, not better cover.
@@ -193,9 +195,13 @@ def _launch_local(pw, args, pool):
                                         playwright_init_script)
         fp = get_fingerprint(args.twocaptcha_key, tags=args.fp_tags,
                              country=args.fp_country)
-        ctx_kwargs.update(playwright_context_kwargs(fp))
+        fp_kwargs = playwright_context_kwargs(fp)
         init_script = playwright_init_script(fp)
         logger.info("Using 2captcha fingerprint %s (%s)", fp.get("id"), fp.get("country"))
+
+    browser = pw.chromium.launch(**launch_kwargs)
+    ctx_kwargs = {"user_agent": _chrome_ua(browser.version), "locale": "en-US"}
+    ctx_kwargs.update(fp_kwargs)
 
     context = browser.new_context(**ctx_kwargs)
     if init_script:
@@ -229,7 +235,7 @@ def _connect_remote(pw, args):
                                CDP_CONNECT_ATTEMPTS)
                 time.sleep(CDP_CONNECT_PAUSE_S)
                 continue
-            raise RuntimeError(f"Could not connect to --cdp-endpoint: {text} — "
+            raise CdpConnectError(f"Could not connect to --cdp-endpoint: {text} — "
                                f"{cdp_refusal_advice(text)}") from None
     # Reuse the remote browser's existing context so its fingerprint, session
     # and exit stay intact.
@@ -1072,6 +1078,9 @@ if __name__ == "__main__":
         logger.error("%s No page was fetched. Drop --fingerprint to run "
                      "without one.", e)
         sys.exit(EXIT_API_ERROR)
+    except CdpConnectError as e:
+        logger.error("%s No page was fetched.", e)
+        sys.exit(EXIT_FETCH_FAILED)
     except KeyboardInterrupt:
         sys.exit(1)
     except Exception:  # noqa: BLE001 — a traceback is a log, and it is printed

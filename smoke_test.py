@@ -2851,6 +2851,10 @@ def check_fingerprint_refusal_is_an_api_error():
             [sys.executable, os.path.join(REPO, "playwright_scraper.py"),
              "--url", url, "--pages", "1",
              "--fingerprint", "--twocaptcha-key", fake_key,
+             # No such country, so the user's own fingerprint cache
+             # (~/.cache, shared by every tool of this family) can hold no
+             # answer: with one, this check went to the live site.
+             "--fp-country", "zz",
              "--out", os.path.join(tmp, "run")],
             cwd=tmp, env=env, capture_output=True, text=True, timeout=120)
     text = run.stdout + run.stderr
@@ -2860,6 +2864,100 @@ def check_fingerprint_refusal_is_an_api_error():
           and "Fingerprint API" in text)
     check("and the key, which rides in this endpoint's query string, is not "
           "printed", fake_key not in text)
+
+
+def check_unreachable_cdp_endpoint_is_exit_5():
+    """A browser that cannot be reached is content never obtained, not a
+    crash of this code. Offline: the endpoint is a closed local port."""
+    print("\n[unreachable --cdp-endpoint]")
+    import subprocess
+    env = dict(os.environ, **{name: "" for name in env_config.ENV_KEYS})
+    for engine in ("playwright_scraper", "puppeteer_scraper"):
+        if ENGINES.get(engine) is None:
+            skip(f"{engine}: unreachable endpoint", "engine not installed")
+            continue
+        with tempfile.TemporaryDirectory() as tmp:
+            run = subprocess.run(
+                [sys.executable, os.path.join(REPO, f"{engine}.py"),
+                 "--url", "https://www.screener.in/market/IN08/IN0801/IN080101/",
+                 "--cdp-endpoint", "ws://user:" + "leakme@127.0.0.1:9",
+                 "--out", os.path.join(tmp, "run")],
+                cwd=tmp, env=env, capture_output=True, text=True, timeout=180)
+            left = os.listdir(tmp)
+        text = run.stdout + run.stderr
+        eq(f"{engine}: exit 5", run.returncode, 5)
+        check(f"{engine}: a reason, no traceback, no password",
+              "Traceback" not in text and "--cdp-endpoint" in text
+              and "leakme" not in text)
+        eq(f"{engine}: nothing written", left, [])
+
+
+def check_markup_of_2026_12():
+    """The table layout the site has served since 2026-11-30."""
+    print("\n[markup of 2026-12]")
+    fixed = [c for c, _unit in product_parser.FIXED_COLUMNS.values()]
+    rows = rows_of("market_p1_2026_12")
+    eq("the sector page parses to its 4 kept rows", len(rows), 4)
+    a = rows[0]
+    eq("TCS: price, currency, P/E, market cap",
+       (a.ticker, a.price, a.currency, a.pe, a.market_cap_cr),
+       ("TCS", 2475.0, "INR", 16.4, 895440.0))
+    eq("TCS: the four percent columns", (a.dividend_yield_pct, a.qtr_profit_var_pct,
+       a.qtr_sales_var_pct, a.roce_pct), (2.59, 7.0, 11.0, 63.0))
+    eq("TCS: quarterly profit and sales",
+       (a.net_profit_qtr_cr, a.sales_qtr_cr), (13934.0, 73188.0))
+    eq("nothing is left over for extra_metrics", a.extra_metrics, None)
+    m = rows_of("magic_formula_p1_2026_12")[0]
+    eq("extra columns keep the key names they had before", m.extra_metrics,
+       {"Return on invested capital (%)": 195.0, "Earnings yield (%)": 80.0,
+        "Book value (Rs.)": 272.0})
+
+    # The guards hold in this layout too.
+    html, url = fx("market_p1_2026_12")
+    usd = html.replace("Rs.Cr.", "USD mn")
+    check("control: the unit edit actually applied", usd != html)
+    r = parse_products(usd, url, page=1)[0]
+    eq("a market cap in another unit is not written into market_cap_cr",
+       (r.market_cap_cr, r.extra_metrics["Market Capitalization (USD mn)"]),
+       (None, 895440.0))
+    mixed = html.replace("2.59%", "2.59", 1)
+    check("control: the percent edit actually applied", mixed != html)
+    eq("a column mixing '%' and bare numbers fills no percent column",
+       [r.dividend_yield_pct for r in parse_products(mixed, url, page=1)], [None] * 4)
+
+    # Rows without figures are a failure, and the good file survives it.
+    broken = html.replace('data-tooltip="', 'data-tooltip="X ')
+    blank = parse_products(broken, url, page=1)
+    eq("control: the companies still parse, the figures do not",
+       (len(blank), [getattr(blank[0], c) for c in fixed]), (4, [None] * 9))
+    with tempfile.TemporaryDirectory() as tmp:
+        prefix = os.path.join(tmp, "run")
+        with open(prefix + ".json", "w") as f:
+            f.write("previous good output")
+        for allow_empty in (False, True):
+            rc = output_writer.finish_run(
+                blank, prefix, "both", allow_empty, blocked=False,
+                stop_reason="completed", pages_requested=1, pages_completed=1,
+                start_url=url, final_url=url)
+            eq(f"rows with no figures exit 5 (allow_empty={allow_empty})", rc, 5)
+        eq("and nothing is written over the previous output",
+           (os.listdir(tmp), open(prefix + ".json").read()),
+           (["run.json"], "previous good output"))
+    no_price = product_parser.unreadable_metrics
+    check("a price column that did not map is a failure on its own",
+          no_price([_row(price=None, pe=3.0,
+                         extra_metrics={"Current Price ($)": 5.0})]))
+    eq("one company without a price is not", no_price(
+        [_row(price=None, pe=3.0)]), None)
+    eq("nor is one unpriced row among priced ones",
+       no_price([_row(price=None), _row()]), None)
+
+    import fingerprint_client
+    kw = fingerprint_client.playwright_context_kwargs(
+        {"userAgent": "UA", "intl": {"contentLocale": "hi-IN",
+         "languages": ["hi-IN", "en"], "timeZone": "Asia/Kolkata"}})
+    eq("a fingerprint's language and zone are read from `intl`",
+       (kw.get("locale"), kw.get("timezone_id")), ("hi-IN", "Asia/Kolkata"))
 
 
 class _FakeResp:
@@ -3241,6 +3339,8 @@ def main() -> int:
                   check_captcha_javascript_actually_runs,
                   check_recaptcha_version_from_markup,
                   check_fingerprint_refusal_is_an_api_error,
+                  check_unreachable_cdp_endpoint_is_exit_5,
+                  check_markup_of_2026_12,
                   check_supply_chain_is_pinned,
                   check_http_engine,
                   check_family_sync_2026_09_29):

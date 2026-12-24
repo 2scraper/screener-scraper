@@ -126,6 +126,14 @@ class ProxyError(ValueError):
     """A proxy list that cannot be used as given."""
 
 
+class CdpConnectError(RuntimeError):
+    """The browser behind --cdp-endpoint could not be reached.
+
+    Raised with an already redacted message. The engines turn it into exit 5:
+    the content was never obtained, and it is not a crash of this code.
+    """
+
+
 def parse_proxy_line(line: str, source: str = "<arg>") -> Optional[str]:
     """Validate one proxy URL. Returns it, or None for a blank/comment line.
 
