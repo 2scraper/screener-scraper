@@ -183,12 +183,15 @@ def _pick(fp: dict, *paths):
     for path in paths:
         node = fp
         for key in path:
-            if not isinstance(node, dict) or key not in node:
+            if isinstance(node, list) and isinstance(key, int) and key < len(node):
+                node = node[key]
+            elif isinstance(node, dict) and key in node:
+                node = node[key]
+            else:
                 node = None
                 break
-            node = node[key]
         if isinstance(node, (str, int, float)) and str(node).strip():
-            return node, ".".join(path)
+            return node, ".".join(str(k) for k in path)
     return None, None
 
 
@@ -200,9 +203,12 @@ def describe(fp: dict) -> dict:
     fields = {
         "user_agent": _pick(fp, ("userAgent",), ("userAgent", "value"),
                             ("user_agent",), ("navigator", "userAgent")),
-        "locale": _pick(fp, ("locale",), ("language",), ("navigator", "language"),
+        # `intl` is where the API answers these two (checked 2026-12-24); the
+        # other spellings are kept for older and other response shapes.
+        "locale": _pick(fp, ("intl", "contentLocale"), ("intl", "languages", 0),
+                        ("locale",), ("language",), ("navigator", "language"),
                         ("navigator", "languages", 0)),
-        "timezone": _pick(fp, ("timezone",), ("timezone", "id"), ("timezoneId",),
+        "timezone": _pick(fp, ("intl", "timeZone"), ("timezone",), ("timezone", "id"), ("timezoneId",),
                           ("timeZone",)),
         "screen_width": _pick(fp, ("screen", "width"), ("screenWidth",)),
         "screen_height": _pick(fp, ("screen", "height"), ("screenHeight",)),

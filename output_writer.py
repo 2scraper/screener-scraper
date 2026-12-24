@@ -613,6 +613,18 @@ def finish_run(products: List[Product], out_prefix: str, fmt: str,
     The page count is checked here, once, for every engine — an engine that
     forgets to report a gap still cannot publish a complete-looking run.
     """
+    # Imported here for the same reason as in failure_stop_reason: the parser
+    # imports Product from this module.
+    from product_parser import rank_gaps as _rank_gaps, unreadable_metrics
+    unreadable = unreadable_metrics(products)
+    if unreadable:
+        # Rows without figures must not replace a good file, and must not
+        # look like success to whatever runs this on a schedule.
+        print(f"[!] {len(products)} row(s) were read, but {unreadable}. The "
+              f"site's table markup has probably changed. Nothing was written "
+              f"— exit {EXIT_FETCH_FAILED}. Re-run with --dump-html to keep "
+              f"the page the parser was given.")
+        return EXIT_FETCH_FAILED
     missing = sorted(pages_missing or [])
     # "completed" means the page loop ran to the end of --pages without a
     # reason to stop early, so fewer completed pages than requested is a
@@ -643,9 +655,6 @@ def finish_run(products: List[Product], out_prefix: str, fmt: str,
               f"{total_results_last} while this run was collecting: the catalogue "
               f"was edited underneath it, so a listing may have been stepped over "
               f"between two pages. Recorded as catalog_mutated in the metadata.")
-    # Imported here for the same reason as in failure_stop_reason: the parser
-    # imports Product from this module.
-    from product_parser import rank_gaps as _rank_gaps
     gaps = [list(g) for g in _rank_gaps(products)]
     if gaps:
         print(f"[!] The site numbers its rows, and {len(gaps)} range(s) of rank "

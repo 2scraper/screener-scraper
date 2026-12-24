@@ -69,7 +69,7 @@ this site:
 |---|---|
 | **Proxies** ([2captcha.com/proxy](https://2captcha.com/proxy), also sold as 2prx.com) | Volume from many addresses, and an Indian exit. `--proxy`, `--proxy-file`, `--proxy-rotate per-page`, and per-worker exits under `--concurrency`. Measured 2026-09-28: page 1 through a European 2Captcha exit, 25 rows, from Playwright and from `http_scraper.py` alike. |
 | **Scraping Browser API** | No browser infrastructure of your own, a chosen exit country, and a persistent profile. `--cdp-endpoint`. Measured 2026-09-28: page 1 of a sector, 25 rows, with `Captcha.setAutoSolve` enabled on connect. Given the August captures, try a plain connection first for `/screens/`. |
-| **Fingerprints** | A complete device identity for the launched browser (`--fingerprint`, Playwright engine). Not needed for anything measured here. **A separate subscription:** on 2026-09-28 a key with a working solving balance got HTTP 403 from `/fingerprint/random`, and the run stops with exit 5 and that reason. Applying a real fingerprint is therefore still unverified. |
+| **Fingerprints** | A complete device identity for the launched browser (`--fingerprint`, Playwright engine). Not needed for anything measured here. **A separate subscription:** on 2026-09-28 a key with a working solving balance got HTTP 403 from `/fingerprint/random`, and the run stops with exit 5 and that reason. Verified 2026-12-24 with an active subscription: user agent, screen, language and time zone are applied, 25 rows. |
 | **Captcha solving** | Nothing on this site as measured — no captcha is configured on any page captured. It is wired in and bounded to one solve per page anyway, because a site can switch one on between deploys. Verified 2026-09-28 on 2Captcha's own reCAPTCHA v2 demo page: detected as v2 from the markup and at runtime, solved through API v2 (~6 s) and v1 (~38 s), and accepted by the page's server-side check. Before 0.1.1 the runtime detector never ran and an explicit v2 widget was read as v3. |
 
 ## What it extracts
@@ -94,7 +94,9 @@ One row per company, in the table's own order.
 A column is identified by its header's own metric name **and unit**, never by
 its position — a screen that adds a column moves every column after it. A
 header in a different unit goes to `extra_metrics` under its own name rather
-than into a typed column that promises a unit it does not have.
+than into a typed column that promises a unit it does not have. Since
+2026-11-30 the site writes "%" in the cells instead of the header; a column
+whose every filled cell carries it is read as a percent column.
 
 See [`sample_output.json`](sample_output.json) — five rows cut from a real
 run.
@@ -113,8 +115,11 @@ so a crash between two writes can leave new data beside an older sidecar —
 
 **Exit codes**, shared by every engine: `0` ok · `1` crash · `2` bad usage ·
 `3` blocked · `4` the site says the listing is empty · `5` the content was
-never obtained (a timeout, a dead proxy, a 404 or 5xx, an API error, a start
-page past the end, a page nobody could read) · `6` partial. A blocked or
+never obtained (a timeout, a proxy or `--cdp-endpoint` that fails, a 404 or
+5xx, an API error, a start page past the end, a page nobody could read, rows
+without a single readable figure) · `6` partial. A proxy already dead or
+refusing its password when the run starts is `2`: it is caught before a page
+is requested. A blocked or
 failed run never writes output — `--allow-empty` included, which only lets
 a listing the site reports as empty write an empty file.
 

@@ -9,6 +9,38 @@ notes with a warning saying so.
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-24
+
+> **Update if you run this on a schedule.** screener.in changed its table
+> markup between 2026-11-23 and 2026-11-30. Since then every earlier version
+> has returned the companies with an empty price, currency and all other
+> metrics, and still reported `complete`, exit 0. **Exit codes change:** rows
+> without figures and an unreachable `--cdp-endpoint` are now exit 5.
+
+### Fixed
+
+- **Price, currency and the eight other metric columns are filled again.** The
+  header's unit is read in both the old and the new layout.
+- **Percent cells** ("2.59%") are read. They were lost altogether, from
+  `extra_metrics` too. The keys there are the same as before the change, e.g.
+  `Return on invested capital (%)`.
+- **A run whose rows carry no readable figures** is exit 5 and writes nothing,
+  so it cannot replace a good file. It used to be `complete`, exit 0.
+- **`--fingerprint` applies the language and the time zone.** The API returns
+  them under `intl`, where the client did not look.
+- **An unreachable `--cdp-endpoint`** is exit 5 with the reason, in all three
+  browser engines. It was a traceback and exit 1.
+- **Selenium with a proxy that needs a password** reports the exit as the cause
+  (`proxy_failed`, exit 5) instead of a block by the site (exit 3).
+- **The offline suite stays offline** when the user has a cached fingerprint.
+- Documentation: the pyppeteer command in TROUBLESHOOTING works as written, and
+  the exit code of a dead proxy is stated the same way everywhere.
+
+### Added
+
+- Parser fixtures of the current markup; the canary also fails when any metric
+  column is empty on every row.
+
 ### Security
 
 - **certifi 2026.7.22 → 2026.10.23** in every lock (`requirements.lock` and the Playwright, Selenium and pyppeteer locks), clearing PYSEC-2026-4320. The CI tooling lock also moves filelock 4.0.5 → 4.2.9 (Python ≥ 3.11) and msgpack 1.2.2 → 1.2.4 for their advisories. Only these packages were upgraded; every other pin is unchanged. On Python 3.9 and 3.10 the CI lock keeps filelock 3.19.1 and 4.1.0, the newest releases installable there; the audit job runs on 3.12.

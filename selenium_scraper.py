@@ -63,9 +63,9 @@ import page_flow
 from captcha_solver import (CAPTCHA_DISCOVERY_JS, INJECT_TOKEN_BODY,
                             challenge_from_discovery, detect_in_html,
                             reconcile_detections, solve)
-from output_writer import failure_stop_reason, finish_run, merge_pages
+from output_writer import EXIT_FETCH_FAILED, failure_stop_reason, finish_run, merge_pages
 from product_parser import SELECTORS, parse_products
-from proxy_pool import (ROTATE_MODES, ProxyError, check_exit_or_raise,
+from proxy_pool import (ROTATE_MODES, CdpConnectError, ProxyError, check_exit_or_raise,
                         from_args as proxy_pool_from_args, mask,
                         install_log_redaction, redact_secret_patterns,
                         to_selenium)
@@ -145,7 +145,7 @@ def _build_driver(args, pool):
         try:
             driver = webdriver.Chrome(options=options)
         except WebDriverException as e:
-            raise RuntimeError(f"Could not attach to {address}: "
+            raise CdpConnectError(f"Could not attach to {address}: "
                                f"{redact_secret_patterns(str(e))}") from None
         # Bounded like the twins' 60s goto: chromedriver's own default is 300s
         # per attempt, and every remote call here is bounded.
@@ -376,6 +376,19 @@ def _fetch_one_page(session, args, pool, page_num: int, url: str) -> PageOutcome
             state = page_flow.classify(html, url=session.driver.current_url,
                                        requested_page=page_num)
             logger.info("After waiting, page %d is %s.", page_num, state)
+
+        # Chrome shows an EMPTY page, not an error, when a proxy wants the
+        # password Selenium had to drop. That is not the site blocking us.
+        if (pool and state.vendor == "unknown"
+                and to_selenium(pool.current)[1]):
+            logger.error("Page %d came back without anything built by the site, "
+                         "through %s, whose credentials Selenium cannot send. "
+                         "This is the exit, not a block by the site. Use "
+                         "playwright_scraper.py or puppeteer_scraper.py for a "
+                         "proxy with a password.", page_num, mask(pool.current))
+            exit_failed = "credentials dropped"
+            load_failed = True
+            break
 
         if not state.policy.rotate_exit:
             break
@@ -652,6 +665,9 @@ if __name__ == "__main__":
     except ProxyError as e:
         logger.error("%s", e)
         sys.exit(2)
+    except CdpConnectError as e:
+        logger.error("%s No page was fetched.", e)
+        sys.exit(EXIT_FETCH_FAILED)
     except KeyboardInterrupt:
         sys.exit(1)
     except Exception:  # noqa: BLE001 — see the twin: a traceback is a log

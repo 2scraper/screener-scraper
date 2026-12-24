@@ -145,6 +145,12 @@ jobs:
           if any(r.get("market_cap_cr") is None for r in rows):
               fail.append("market_cap_cr is empty on some row — a column "
                           "header's name or unit changed")
+          # A column may be blank for one company, never for the whole page.
+          for column in ("pe", "dividend_yield_pct", "net_profit_qtr_cr",
+                         "qtr_profit_var_pct", "sales_qtr_cr",
+                         "qtr_sales_var_pct", "roce_pct"):
+              if rows and all(r.get(column) is None for r in rows):
+                  fail.append(f"{column} is empty on every row")
           for line in fail:
               print(f"::error::{line}")
           sys.exit(1 if fail else 0)
